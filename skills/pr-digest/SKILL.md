@@ -121,6 +121,8 @@ Then ask the next question.
 
 Write `comments.md`. The user's own notes first, then the findings they agreed with. At most seven, ranked. Each one: file and line; the issue in one sentence; the concrete change or question; severity — blocker / should fix / question / nit. Short, in the user's voice.
 
+Open `comments.md` with a disclosure line in italics: `_AI-assisted review draft reviewed by <Name>._`. `<Name>` is the reviewer's first name: take it from the user's instructions, else the first word of `git config user.name`, and ask when neither gives one. When the review is posted, this line stays the first line of the review body, or of the first comment when comments go inline.
+
 End with the decision: approve, approve with comments, or request changes. Split conditions into before merge and after merge with an owner.
 
 Never post comments, resolve threads, approve or merge without the user's explicit go-ahead naming what to post. The approval is theirs.
