@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# Front end for the episodic-memory CLI (https://github.com/obra/episodic-memory).
+#
+# Usage:
+#   episodic-memory read <file.jsonl> [start] [end]   show a line range as markdown
+#   episodic-memory <command> [options]               passed to the CLI unchanged
+#
+# The CLI's native SQLite module only loads in the Node version it was installed
+# with. setup.sh records that Node, and this script uses it instead of the first
+# one on PATH (a project's version pin can change that one).
+# Override: EPISODIC_CLI=<path to cli/episodic-memory.js>, EPISODIC_NODE=<path to node>
+set -euo pipefail
+
+CURRENT="${EPISODIC_HOME:-$HOME/.local/share/episodic-memory}/current"
+CLI="${EPISODIC_CLI:-$CURRENT/lib/node_modules/episodic-memory/cli/episodic-memory.js}"
+NODE="${EPISODIC_NODE:-$(cat "$CURRENT/.node-path" 2>/dev/null || echo node)}"
+FIX="run scripts/setup.sh from the search-sessions skill"
+
+[ -f "$CLI" ] || { echo "episodic-memory CLI not found; $FIX" >&2; exit 127; }
+command -v "$NODE" >/dev/null || { echo "$NODE, the Node that episodic-memory was installed with, is gone; $FIX" >&2; exit 127; }
+
+bad_range() {
+  echo "usage: episodic-memory read <file.jsonl> [start] [end]   (line numbers from 1, start <= end)" >&2
+  exit 2
+}
+
+if [ "${1:-}" = "read" ]; then
+  if [ $# -lt 2 ] || [ $# -gt 4 ]; then bad_range; fi
+  start="${3-1}"
+  end="${4-}"
+  number='^[1-9][0-9]{0,17}$' # 18 digits: what the shell can still compare
+  [[ "$start" =~ $number ]] || bad_range
+  if [ $# = 4 ]; then
+    [[ "$end" =~ $number ]] && [ "$start" -le "$end" ] || bad_range
+  fi
+  tmp="$(mktemp -d)"
+  trap 'command rm -rf "$tmp"' EXIT
+  # On stdin, so that a file name starting with "-" is not taken for an option.
+  sed -n "${start},${end:-\$}p" < "$2" > "$tmp/range.jsonl"
+  rc=0
+  "$NODE" "$CLI" show "$tmp/range.jsonl" || rc=$?
+  exit "$rc"
+fi
+
+exec "$NODE" "$CLI" "$@"

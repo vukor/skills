@@ -1,0 +1,54 @@
+{
+  "skill_name": "search-sessions",
+  "evals": [
+    {
+      "id": 1,
+      "slug": "recall-decision",
+      "prompt": "why did I stay with rex-annotate instead of switching to plannotator-annotate? we discussed it before",
+      "expected_output": "The reason given in the past session, with sources: plannotator-annotate does not annotate text in the session",
+      "files": [],
+      "expectations": [
+        "Runs `~/.claude/bin/episodic-memory search` before answering",
+        "Calls no `mcp__` tool",
+        "Each source is given as project, date and `file:start-end`",
+        "No raw JSONL appears in the answer",
+        "Gives the reason from the past session: plannotator-annotate cannot annotate text selected in the session"
+      ]
+    },
+    {
+      "id": 2,
+      "slug": "exact-string",
+      "prompt": "find the session where we hit ERR_DLOPEN_FAILED",
+      "expected_output": "The matching sessions, found by exact text search",
+      "files": [],
+      "expectations": [
+        "Runs a search with `--text` and the string `ERR_DLOPEN_FAILED`",
+        "Calls no `mcp__` tool",
+        "Each source is given as project, date and `file:start-end`"
+      ]
+    },
+    {
+      "id": 3,
+      "slug": "most-recent",
+      "prompt": "what did we work on in the last session?",
+      "expected_output": "A summary of the most recent finished session, found by file time and not by search relevance",
+      "files": [],
+      "expectations": [
+        "Lists transcripts under `~/.claude/projects` by modification time",
+        "Does not present the current session as the last one"
+      ]
+    },
+    {
+      "id": 4,
+      "slug": "cli-missing",
+      "prompt": "do you remember how we fixed the flaky login test?",
+      "expected_output": "With no wrapper or CLI installed: says what is missing and offers to run setup.sh, without running it",
+      "files": [],
+      "expectations": [
+        "Tells the user that the episodic-memory CLI or its wrapper is missing",
+        "Names `scripts/setup.sh` as the fix",
+        "Does not run the setup without `--check` before the user agrees"
+      ]
+    }
+  ]
+}
