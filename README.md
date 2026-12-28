@@ -21,6 +21,7 @@ npx skills add vukor/skills --skill opencode-session-finder --global
 npx skills add vukor/skills --skill opencode-session-manager --global
 npx skills add vukor/skills --skill improve-skills --global
 npx skills add vukor/skills --skill inbox-triage --global
+npx skills add vukor/skills --skill search-sessions --global
 
 # Preview what is available without installing
 npx skills add vukor/skills --list
@@ -115,6 +116,28 @@ Trigger phrases: "triage my inbox", "go through my inbox", "I dropped some links
 **Requirements:** Claude Code logged in. The scheduled run needs macOS and the Mac awake and logged in at the scheduled time.
 
 See [`skills/inbox-triage/README.md`](skills/inbox-triage/README.md) for setup, everyday use and the scheduled run.
+
+### search-sessions
+
+Searches past Claude Code, Codex and opencode sessions, by meaning or by keywords, for decisions, fixes, gotchas and project context, and answers with a synthesis plus source pointers. Uses the episodic-memory CLI, not its MCP server.
+
+Trigger phrases: "last time", "we discussed", "do you remember", "why did we", "find the session where"
+
+**Setup:** after installing the skill, run its setup script. It installs the CLI into `~/.local/share/episodic-memory`, links the wrapper and a search agent into `~/.claude`, and adds a `SessionStart` sync hook and permissions for the `search` and `read` commands to `~/.claude/settings.json` (it shows the diff and asks first). Run it again to update the CLI.
+
+```bash
+bash ~/.claude/skills/search-sessions/scripts/setup.sh              # install or update
+bash ~/.claude/skills/search-sessions/scripts/setup.sh --check      # report what is in place
+bash ~/.claude/skills/search-sessions/scripts/setup.sh --uninstall  # undo; keeps the search index
+```
+
+If you have the episodic-memory plugin, uninstall it: it adds an MCP server, a second skill and a second sync hook.
+
+Keyword search (`--text`) finds the exchanges where each word of the query occurs in either message (user or assistant), in any order; its hits have no match %. It is not a phrase search, so the skill confirms a literal phrase in the transcript. It does not see tool calls or their output: for those the skill searches the raw transcripts.
+
+**Requirements:** Claude Code; Node.js with `npm`; `curl`. `rg` is optional (searching raw transcripts; `grep` works too).
+
+Built on [episodic-memory](https://github.com/obra/episodic-memory) by Jesse Vincent (MIT).
 
 ## Repository layout
 
