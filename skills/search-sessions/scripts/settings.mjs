@@ -19,10 +19,17 @@ const HOOK = {
     timeout: 10,
   }],
 };
-const WRAPPERS = ['~/.claude/bin/episodic-memory', os.homedir() + '/.claude/bin/episodic-memory'];
+const WRAPPER = '~/.claude/bin/episodic-memory';
+const ABSOLUTE_WRAPPER = os.homedir() + '/.claude/bin/episodic-memory';
+const searchAndRead = (w) => ['Bash(' + w + ' search *)', 'Bash(' + w + ' read *)'];
 // The only commands the skill and the agent use. Others, like `index --cleanup`, delete data.
-const PERMISSIONS = WRAPPERS.flatMap((w) => ['Bash(' + w + ' search *)', 'Bash(' + w + ' read *)']);
-const OLD_PERMISSIONS = WRAPPERS.map((w) => 'Bash(' + w + ' *)'); // from earlier versions of this script
+const PERMISSIONS = searchAndRead(WRAPPER);
+// From earlier versions of this script.
+const OLD_PERMISSIONS = [
+  'Bash(' + WRAPPER + ' *)',
+  'Bash(' + ABSOLUTE_WRAPPER + ' *)',
+  ...searchAndRead(ABSOLUTE_WRAPPER),
+];
 const isOurs = (h) => /\.claude\/bin\/episodic-memory sync\b/.test(h.command ?? '');
 
 const before = fs.existsSync(path) ? fs.readFileSync(path, 'utf8') : '{}\n';
