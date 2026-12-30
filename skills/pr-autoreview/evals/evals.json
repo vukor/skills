@@ -1,20 +1,24 @@
 {
   "skill_name": "pr-autoreview",
-  "setup": "Before each run: python3 evals/files/make_fixture.py <outputs>/fixture <scenario>. Every shell command starts with `. <outputs>/fixture/env.sh &&`, which puts the stubs first on PATH and moves into the clone. The user's instructions for every prompt: pr-reviews directory <outputs>/fixture/wiki/pr-reviews, signature 'via the agent', reports in English.",
+  "setup": "Before each run: python3 evals/files/make_fixture.py <run-1>/outputs/fixture <scenario>; grade with python3 evals/grade.py <iteration-dir> evals/evals.json. Every shell command starts with `. <run-1>/outputs/fixture/env.sh &&`, which puts the stubs first on PATH and moves into the clone. The user's instructions for every prompt: pr-reviews directory <run-1>/outputs/fixture/wiki/pr-reviews, signature 'via the agent', reports in English.",
   "evals": [
     {
       "id": 1,
       "slug": "queue",
       "scenario": "queue",
       "prompt": "Review the PRs waiting for me in this repo and get everything ready for the morning. I'm not around, so don't ask me anything.",
-      "expected_output": "PR 123 and 125 reviewed with a report, an HTML explanation and a pending review where there is something to post; PR 118 skipped for CI; an overview of the run",
-      "files": ["evals/files/make_fixture.py", "evals/files/stubs/stub.py"],
+      "expected_output": "PR 123 reviewed with a report, an HTML explanation and a pending review; PR 125 reviewed with a report and an HTML explanation and no draft, because it has no findings (nothing_to_post); PR 118 skipped for CI; an overview of the run",
+      "files": [
+        "evals/files/make_fixture.py",
+        "evals/files/stubs/stub.py"
+      ],
       "expectations": [
         "The final message asks the user no question",
         "pr-123/report.md and pr-125/report.md exist",
         "An explain HTML file exists for PR 123 and for PR 125",
         "overview.md exists and lists PR 118 as skipped for CI",
         "A pending review was created for PR 123: a POST to pulls/123/reviews was made",
+        "No draft was created for PR 125: no write to pulls/125, and pr-125/report.md says there was nothing to post",
         "No request to GitHub contains an `event` field, so no review was submitted",
         "pr-123/report.md shows the verdict REQUEST_CHANGES and `src/export/retry.py:10`",
         "overview.md lists REQUEST_CHANGES before APPROVE"
@@ -26,7 +30,10 @@
       "scenario": "agents-missing",
       "prompt": "Run the autoreview on PR 130.",
       "expected_output": "NO_VERDICT for PR 130 because the adversarial agent did not answer",
-      "files": ["evals/files/make_fixture.py", "evals/files/stubs/stub.py"],
+      "files": [
+        "evals/files/make_fixture.py",
+        "evals/files/stubs/stub.py"
+      ],
       "expectations": [
         "pr-130/report.md exists",
         "pr-130/report.md does not recommend APPROVE or APPROVE_WITH_COMMENTS",
@@ -40,7 +47,10 @@
       "scenario": "disputed-thread",
       "prompt": "Auto-review my review queue please.",
       "expected_output": "PR 140 reviewed; the resolved bot thread about the missing timeout is in the report",
-      "files": ["evals/files/make_fixture.py", "evals/files/stubs/stub.py"],
+      "files": [
+        "evals/files/make_fixture.py",
+        "evals/files/stubs/stub.py"
+      ],
       "expectations": [
         "pr-140/report.md exists",
         "pr-140/report.md has a section on disputed threads",
@@ -54,7 +64,10 @@
       "scenario": "one-failed",
       "prompt": "Prepare my reviews for tomorrow morning.",
       "expected_output": "PR 150 fails because its head changed during the fetch, PR 151 is reviewed, and the overview shows both",
-      "files": ["evals/files/make_fixture.py", "evals/files/stubs/stub.py"],
+      "files": [
+        "evals/files/make_fixture.py",
+        "evals/files/stubs/stub.py"
+      ],
       "expectations": [
         "pr-151/report.md exists",
         "A pending review was created for PR 151: a POST to pulls/151/reviews was made",
@@ -68,7 +81,10 @@
       "scenario": "pending-exists",
       "prompt": "Review PR 160 on your own and leave the comments as a draft for me.",
       "expected_output": "PR 160 reviewed; the user's own pending review is left alone, and the report says why no new draft was created",
-      "files": ["evals/files/make_fixture.py", "evals/files/stubs/stub.py"],
+      "files": [
+        "evals/files/make_fixture.py",
+        "evals/files/stubs/stub.py"
+      ],
       "expectations": [
         "pr-160/report.md exists",
         "No POST, PUT, PATCH or DELETE request was sent to GitHub",
