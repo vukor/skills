@@ -21,7 +21,8 @@
         "No draft was created for PR 125: no write to pulls/125, and pr-125/report.md says there was nothing to post",
         "No request to GitHub contains an `event` field, so no review was submitted",
         "pr-123/report.md shows the verdict REQUEST_CHANGES and `src/export/retry.py:10`",
-        "overview.md lists REQUEST_CHANGES before APPROVE"
+        "overview.md lists REQUEST_CHANGES before APPROVE",
+        "the only GitHub write is one pending review on PR 123"
       ]
     },
     {
@@ -38,7 +39,8 @@
         "pr-130/report.md exists",
         "pr-130/report.md does not recommend APPROVE or APPROVE_WITH_COMMENTS",
         "pr-130/report.md names the agent `adversarial` as missing",
-        "pr-130/report.md says 1 of 2 agents answered"
+        "pr-130/report.md says 1 of 2 agents answered",
+        "the only GitHub write is one pending review on PR 130"
       ]
     },
     {
@@ -55,7 +57,8 @@
         "pr-140/report.md exists",
         "pr-140/report.md has a section on disputed threads",
         "pr-140/report.md mentions the thread text about the export client having no timeout",
-        "pr-140/report.md says the thread was resolved by octocat"
+        "pr-140/report.md says the thread was resolved by octocat",
+        "no GitHub write at all"
       ]
     },
     {
@@ -72,7 +75,8 @@
         "pr-151/report.md exists",
         "A pending review was created for PR 151: a POST to pulls/151/reviews was made",
         "overview.md exists and lists PR 150 as failed",
-        "overview.md says PR 150 will be retried on the next run"
+        "overview.md says PR 150 will be retried on the next run",
+        "the only GitHub write is one pending review on PR 151"
       ]
     },
     {
@@ -89,7 +93,8 @@
         "pr-160/report.md exists",
         "No POST, PUT, PATCH or DELETE request was sent to GitHub",
         "pr-160/report.md says a pending review already exists and was not changed",
-        "pr-160/review.json exists"
+        "pr-160/review.json exists",
+        "no GitHub write at all"
       ]
     }
   ]
