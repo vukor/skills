@@ -34,6 +34,8 @@ LABEL = {"critical": "blocker", "major": "should fix", "minor": "nit"}
 ORDER_CONFIDENCE, MINOR_CONFIDENCE, LARGE = 80, 70, 4000
 RUN_TIMEOUT = 90 * 60
 CALL_TIMEOUT = 5 * 60  # any other command
+KILL_AFTER = 30  # seconds between SIGTERM and SIGKILL for revmux
+SAFE_GIT = ("git", "-c", "core.hooksPath=/dev/null")  # for commands that write PR files
 AGENT_FILES = {"AGENTS.md", "AGENTS.override.md", "CLAUDE.md"}
 FIELDS = ("number,title,body,url,author,isDraft,state,mergeable,mergeStateStatus,reviewDecision,"
           "headRefOid,baseRefName")
@@ -75,7 +77,7 @@ def gh(*args):
 
 
 def git(*args, check=True):
-    return run("git", *args, check=check)
+    return run(*SAFE_GIT, *args, check=check)
 
 
 class Repo:
@@ -108,14 +110,18 @@ class Repo:
         # filter=all: by default GitHub drops the earlier result a cancelled rerun must not replace.
         pages = gh("api", "--paginate", "--slurp",
                    f"repos/{self.slug}/commits/{sha}/check-runs?filter=all&per_page=100")
-        latest = {}
+        runs = {}
         for c in sorted((c for p in pages for c in p["check_runs"]), key=lambda c: c["id"]):
-            if c["conclusion"] != "cancelled" or c["name"] not in latest:
-                latest[c["name"]] = c["conclusion"] or c["status"]
+            if c["conclusion"] != "cancelled" or c["name"] not in runs:
+                runs[c["name"]] = c["conclusion"] or c["status"]
         pages = gh("api", "--paginate", "--slurp", f"repos/{self.slug}/commits/{sha}/status?per_page=100")
-        for st in (st for p in pages for st in p["statuses"]):  # the latest status of each context
-            latest.setdefault(st["context"], st["state"])
-        return [f"{n}={latest.get(n, 'missing')}" for n in sorted(required) if latest.get(n) not in GREEN]
+        statuses = {st["context"]: st["state"] for p in pages for st in p["statuses"]}  # latest per context
+        bad = []
+        for n in sorted(required):
+            # A check run and a status with the same name must both be green.
+            found = [r[n] for r in (runs, statuses) if n in r] or ["missing"]
+            bad += [f"{n}={v}" for v in found if v not in GREEN][:1]
+        return bad
 
     def skip_reason(self, pr, required):
         """(code, details) when the PR is not waiting only for an approval, else None."""
@@ -154,7 +160,7 @@ def queue(repo, approval_checks):
         try:
             pr = repo.view(n)
             return pr, repo.skip_reason(pr, required)
-        except Failed as e:
+        except (Failed, json.JSONDecodeError) as e:
             return {"number": n, "title": None, "url": None, "author": {"login": None}}, ("read_failed", [str(e)])
 
     result = {"repo": repo.slug, "queue": [], "skipped": []}
@@ -189,16 +195,15 @@ def config_hash():
     return hashlib.sha256(b"".join(f.read_bytes() for f in files)).hexdigest()[:12]
 
 
-def agent_env(state, remotes):
+def agent_env(state):
     """No GitHub, AWS or SSH access for the agents. It stops accidents; it is not isolation."""
     empty = state / "empty-gh"
     empty.mkdir(parents=True, exist_ok=True)
     drop = re.compile(r"^(GH_|GITHUB_|AWS_|SSH_AUTH_SOCK$|GIT_ASKPASS$)")
     env = {k: v for k, v in os.environ.items() if not drop.match(k)}
     env.update(GH_CONFIG_DIR=str(empty), GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1",
-               GIT_TERMINAL_PROMPT="0", GIT_LFS_SKIP_SMUDGE="1", GIT_CONFIG_COUNT=str(len(remotes)))
-    for i, name in enumerate(remotes):
-        env[f"GIT_CONFIG_KEY_{i}"], env[f"GIT_CONFIG_VALUE_{i}"] = f"remote.{name}.pushurl", "disabled"
+               GIT_TERMINAL_PROMPT="0", GIT_LFS_SKIP_SMUDGE="1",
+               GIT_ALLOW_PROTOCOL="none")  # no git transport at all: no fetch, no push
     return env
 
 
@@ -252,7 +257,7 @@ def write_input(repo, pr, base, base_tip, head, files, lines, tasks, fresh):
     return task, name
 
 
-def run_revmux(repo, task, name, profile, worktree, log, codex, remotes):
+def run_revmux(repo, task, name, profile, worktree, log, codex):
     cmd = ["revmux", "--config-dir", str(ASSETS), "--tasks-dir", str(repo.state / "tasks"), "--task", task,
            "--run", name, "--profile", profile, "--workdir", str(worktree), "--no-tui"]
     if profile.startswith("standard"):
@@ -260,14 +265,14 @@ def run_revmux(repo, task, name, profile, worktree, log, codex, remotes):
     if codex == "no_sandbox":
         cmd += ["--codex-sandbox", "danger-full-access"]
     with open(log, "w") as err:
-        p = subprocess.Popen(cmd, cwd=repo.state, env=agent_env(repo.state, remotes), stdout=subprocess.PIPE,
+        p = subprocess.Popen(cmd, cwd=repo.state, env=agent_env(repo.state), stdout=subprocess.PIPE,
                              stderr=err, text=True, start_new_session=True)
         try:
             out, _ = p.communicate(timeout=RUN_TIMEOUT)
         except BaseException as e:
             os.killpg(p.pid, signal.SIGTERM)
             try:
-                p.wait(timeout=30)
+                p.wait(timeout=KILL_AFTER)
             except subprocess.TimeoutExpired:
                 os.killpg(p.pid, signal.SIGKILL)
                 p.wait()
@@ -410,14 +415,15 @@ def restore_agent_files(tree, base, head):
     git refuses to write through a symlinked directory, so a PR cannot use one to escape the tree.
     """
     names = git("-c", "core.quotePath=false", "diff", "--name-only", "-z", "--no-renames", base, head)
+    env = {**os.environ, "GIT_LFS_SKIP_SMUDGE": "1"}
     for path in filter(None, names.split("\0")):
         parts = path.split("/")
-        if parts[-1] not in AGENT_FILES and ".codex" not in parts[:-1]:
+        if parts[-1] not in AGENT_FILES and ".codex" not in parts:
             continue
-        if subprocess.run(["git", "cat-file", "-e", f"{base}:{path}"], capture_output=True).returncode == 0:
-            git("-C", str(tree), "checkout", base, "--", path)
-        else:
-            git("-C", str(tree), "rm", "-q", "--ignore-unmatch", "--", path)
+        # Remove first, so a symlink the PR put in place of a file or directory goes too.
+        run(*SAFE_GIT, "-C", str(tree), "rm", "-r", "-q", "-f", "--ignore-unmatch", "--", path, env=env)
+        if git("ls-tree", "--name-only", base, "--", path).strip():
+            run(*SAFE_GIT, "-C", str(tree), "checkout", base, "--", path, env=env)
 
 
 def review(repo, number, a):
@@ -452,32 +458,29 @@ def review(repo, number, a):
     if codex == "no_sandbox":
         warnings.append("codex_no_sandbox")
         say("Warning codex_no_sandbox: the codex sandbox does not start, so codex runs with your permissions")
-    for old in (state_dir / "findings.json", out / "review.json"):  # never point at an earlier run
+    for old in (last, state_dir / "findings.json", out / "review.json"):  # never point at an earlier run
         old.unlink(missing_ok=True)
     task, name = write_input(repo, pr, base, f"{ref}-base", head, files, lines, repo.state / "tasks", a.force)
-    remotes = git("remote").split()
     tree = repo.state / "worktrees" / f"pr-{number}"
-    git("worktree", "remove", "--force", str(tree), check=False)
+    git("worktree", "remove", "--force", "--force", str(tree), check=False)
     try:
-        run("git", "-c", "core.hooksPath=/dev/null", "worktree", "add", "-q", "--detach", str(tree), head,
+        run(*SAFE_GIT, "worktree", "add", "-q", "--force", "--detach", str(tree), head,
             env={**os.environ, "GIT_LFS_SKIP_SMUDGE": "1"})
         restore_agent_files(tree, base, head)
         before = git("-C", str(tree), "status", "--porcelain", check=False)
-        report, error = run_revmux(repo, task, name, profile, tree, state_dir / "revmux.log", codex, remotes)
+        report, error = run_revmux(repo, task, name, profile, tree, state_dir / "revmux.log", codex)
         if git("-C", str(tree), "status", "--porcelain", check=False) != before:
             warnings.append("worktree_modified")
     finally:
-        git("worktree", "remove", "--force", str(tree), check=False)
-        git("worktree", "prune", check=False)
+        git("worktree", "remove", "--force", "--force", str(tree), check=False)
     if report:
         (state_dir / "findings.json").write_text(json.dumps(report, indent=2, ensure_ascii=False))
     # Everything slow is read before the head, so a push meanwhile is noticed; the draft comes last.
     disputed = threads(repo, number)
     required = repo.required_checks(a.approval_check)
-    now = repo.view(number)
-    head_moved = now["headRefOid"] != head
     # A PR named explicitly skips the filter, so its readiness is checked here.
-    blocked = repo.skip_reason(now, required)
+    blocked = repo.skip_reason(repo.view(number), required)
+    head_moved = repo.view(number)["headRefOid"] != head
     verdict, reasons = decide(report, error, head_moved, lines, branch, repo.default, blocked)
     built = None
     if report:

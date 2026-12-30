@@ -8,6 +8,8 @@ have gone to GitHub. Nothing here touches the network.
 """
 import json
 import os
+import signal
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -78,6 +80,9 @@ def gh():
         n = ARGS[2]
         if n not in s["prs"] or int(n) in s.get("view_errors", []):
             fail(f"no pull request {n}")
+        if int(n) in s.get("view_garbage", []):
+            print("<html>502 Bad Gateway</html>")
+            sys.exit(0)
         return out(pr_view(s, n))
     if ARGS[0] == "api":
         return api(s, repo)
@@ -156,6 +161,8 @@ def graphql(s):
     n = fields("number")
     after = fields("after")
     pages = s.get("threads", {}).get(n, [[]])
+    if "originalLine" not in (fields("query") or ""):  # GitHub returns only the fields asked for
+        pages = [[{k: v for k, v in t.items() if k != "originalLine"} for t in page] for page in pages]
     i = int(after) if after else 0
     has_next = i + 1 < len(pages)
     out({"data": {"repository": {"pullRequest": {"reviewThreads": {
@@ -184,7 +191,15 @@ def revmux():
                 snap[rel] = "-> " + os.readlink(f)
             elif f.is_file():
                 snap[rel] = f.read_text()
-    log(env=env, snapshot=snap)
+    pushed = None
+    if s.get("push"):  # try to push from the worktree with the agents' environment
+        p = subprocess.run(["git", "-C", opt("--workdir"), "push", s["push"], "HEAD:refs/heads/from-agent"],
+                           capture_output=True, text=True)
+        pushed = {"code": p.returncode, "stderr": p.stderr}
+    log(env=env, snapshot=snap, pushed=pushed)
+    if s.get("ignore_term"):
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        time.sleep(600)
     time.sleep(s.get("sleep", 0))
     workdir = opt("--workdir")
     if s.get("touch"):

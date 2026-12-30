@@ -9,6 +9,7 @@ out: the JSON, the files, and the calls the gh stub recorded.
 """
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -105,8 +106,17 @@ class Case(unittest.TestCase):
         return subprocess.Popen([sys.executable, str(SCRIPT), *args], cwd=self.clone, env=self.env(),
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
 
-    def run_script(self, *args):
-        p = self.start(*args)
+    def start_patched(self, limits, *args):
+        """Run main() with module constants changed, for limits too long to wait for."""
+        sets = "; ".join(f"m.{k} = {v!r}" for k, v in limits.items())
+        code = (f"import sys; sys.path.insert(0, {str(HERE)!r}); import pr_autoreview as m; {sets}; "
+                f"sys.argv = ['pr_autoreview.py'] + {list(args)!r}; sys.exit(m.main())")
+        self.scenario_path.write_text(json.dumps(self.scenario))
+        return subprocess.Popen([sys.executable, "-c", code], cwd=self.clone, env=self.env(),
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+
+    def run_script(self, *args, limits=None):
+        p = self.start_patched(limits, *args) if limits else self.start(*args)
         stdout, stderr = p.communicate(timeout=120)
         self.stderr = stderr
         try:
@@ -115,8 +125,8 @@ class Case(unittest.TestCase):
             self.fail(f"stdout is not JSON: {stdout!r}\nstderr: {stderr}")
         return p.returncode, data
 
-    def review(self, number=123, *extra):
-        return self.run_script(str(number), "--out", str(self.out), *extra)
+    def review(self, number=123, *extra, limits=None):
+        return self.run_script(str(number), "--out", str(self.out), *extra, limits=limits)
 
     def calls(self, tool="gh"):
         if not self.log.exists():
@@ -489,7 +499,6 @@ class IsolationTest(Reviewed):
         self.assertEqual(env["GIT_CONFIG_GLOBAL"], "/dev/null")
         self.assertNotEqual(env.get("GH_CONFIG_DIR"), None)
         self.assertEqual(list(Path(env["GH_CONFIG_DIR"]).iterdir()), [])
-        self.assertIn("disabled", env.values())
         args = run["args"]
         self.assertIn("--no-tui", args)
         self.assertIn("standard", args)
@@ -574,16 +583,16 @@ class FixesTest(Reviewed):
 
     def test_failed_checkout_is_cleaned_up(self):
         def change(work):
-            (work / ".gitattributes").write_text("*.bin filter=boom\n")
+            (work / ".gitattributes").write_text("*.bin filter=slow\n")
             (work / "data.bin").write_text("payload\n")
         self.new_head(change)
-        git(self.clone, "config", "filter.boom.smudge", "false")
-        git(self.clone, "config", "filter.boom.required", "true")
-        code, data = self.review()
+        git(self.clone, "config", "filter.slow.smudge", "sh -c 'sleep 5; cat'")
+        code, data = self.review(limits={"CALL_TIMEOUT": 2})
         self.assertEqual(data["status"], "failed")
+        self.assertIn("no answer", data["error"])
         tree = self.tmp / "state/pr-autoreview/acme/billing-service/worktrees/pr-123"
         self.assertFalse(tree.exists())
-        self.assertEqual(len([l for l in git(self.clone, "worktree", "list").splitlines()]), 1)
+        self.assertEqual(len(git(self.clone, "worktree", "list").splitlines()), 1)
 
     # 2
     def test_agent_instruction_files_are_put_back(self):
@@ -612,7 +621,7 @@ class FixesTest(Reviewed):
         self.new_head(change)
         self.scenario["revmux"] = {"report": report(), "snapshot": True}
         code, data = self.review()
-        self.assertEqual(code, 0, self.stderr)
+        self.assertEqual(code, 0, (self.stderr, data))
         snap = self.agent_run()["snapshot"]
         self.assertEqual(snap["AGENTS.md"], "base agents\n")
         self.assertEqual(snap["sub/CLAUDE.md"], "base claude\n")
@@ -623,13 +632,15 @@ class FixesTest(Reviewed):
         self.assertNotIn("worktree_modified", data["warnings"])
 
     # 3
-    def test_push_is_disabled_for_every_remote(self):
-        git(self.clone, "remote", "add", "upstream", str(self.tmp / "origin.git"))
-        self.verdict(report())
-        env = self.agent_run()["env"]
-        keys = {env[k]: env[k.replace("KEY", "VALUE")] for k in env if k.startswith("GIT_CONFIG_KEY_")}
-        self.assertEqual(keys.get("remote.origin.pushurl"), "disabled")
-        self.assertEqual(keys.get("remote.upstream.pushurl"), "disabled")
+    def test_agents_cannot_push_even_with_an_explicit_pushurl(self):
+        target = self.tmp / "target.git"
+        subprocess.run(["git", "init", "-q", "--bare", str(target)], check=True)
+        git(self.clone, "remote", "add", "upstream", str(target))
+        git(self.clone, "config", "remote.upstream.pushurl", str(target))
+        self.scenario["revmux"] = {"report": report(), "push": "upstream"}
+        self.review()
+        self.assertNotEqual(self.agent_run()["pushed"]["code"], 0)
+        self.assertEqual(git(target, "for-each-ref"), "")
 
     # 4
     def test_classic_protection_and_commit_statuses_count(self):
@@ -644,6 +655,19 @@ class FixesTest(Reviewed):
         runs = [c["args"] for c in self.calls() if any("check-runs" in a for a in c["args"])]
         self.assertTrue(runs and all(any("filter=all" in a for a in r) for r in runs))
 
+    def test_check_run_and_status_with_one_name_must_both_be_green(self):
+        self.scenario["prs"] = {"201": self.pr("Run red"), "202": self.pr("Status red", head="h2")}
+        self.scenario["search"] = {"user": [201, 202], "team": []}
+        self.scenario["required_checks"] = ["build"]
+        self.scenario["check_runs"] = {
+            self.head: [{"id": 1, "name": "build", "status": "completed", "conclusion": "failure"}],
+            "h2": [{"id": 1, "name": "build", "status": "completed", "conclusion": "success"}]}
+        self.scenario["statuses"] = {self.head: [{"context": "build", "state": "success"}],
+                                     "h2": [{"context": "build", "state": "failure"}]}
+        code, data = self.run_script()
+        details = {p["number"]: p["details"] for p in data["skipped"]}
+        self.assertEqual(details, {201: ["build=failure"], 202: ["build=failure"]})
+
     # 5
     def test_renamed_and_non_ascii_files_get_inline_comments(self):
         def change(work):
@@ -652,9 +676,11 @@ class FixesTest(Reviewed):
             (work / "src/привет.py").write_text("hello\n")
         self.new_head(change)
         self.verdict(report([finding("minor", 70, file="src/moved.py", line=20),
-                             finding("minor", 70, file="src/привет.py", line=1)]))
+                             finding("minor", 70, file="src/привет.py", line=1),
+                             finding("minor", 70, file="src/moved.py", line=2)]))
         paths = sorted(c["path"] for c in self.review_json()["comments"])
         self.assertEqual(paths, ["src/moved.py", "src/привет.py"])
+        self.assertIn("`src/moved.py:2`", self.review_json()["body"], "an unchanged line of a renamed file")
 
     # 6
     def test_threads_failure_creates_no_draft(self):
@@ -670,7 +696,7 @@ class FixesTest(Reviewed):
             a = " ".join(c["args"])
             if "graphql" in a:
                 order.append("threads")
-            elif "rules/branches" in a:
+            elif "rules/branches" in a or "check-runs" in a or "/status" in a:
                 order.append("checks")
             elif a.startswith("pr view"):
                 order.append("view")
@@ -678,6 +704,7 @@ class FixesTest(Reviewed):
                 order.append("post")
         last_view = len(order) - 1 - order[::-1].index("view")
         self.assertLess(order.index("threads"), last_view)
+        self.assertGreater(order.count("checks"), 2)
         self.assertLess(max(i for i, o in enumerate(order) if o == "checks"), last_view)
         self.assertEqual(order[-1], "post")
 
@@ -725,6 +752,77 @@ class FixesTest(Reviewed):
         self.assertIn("Newer base rule", next(tasks.glob("*/*/input/profile.md")).read_text())
 
 
+    # 1
+    def test_codex_symlinks_are_removed_and_a_codex_directory_restored(self):
+        work = self.tmp / "work"
+        git(work, "checkout", "-q", "main")
+        (work / ".codex").mkdir()
+        (work / ".codex/config.toml").write_text("base config\n")
+        git(work, "add", "-A")
+        git(work, "commit", "-q", "-m", "codex")
+        git(work, "push", "-q", "-f", str(self.tmp / "origin.git"), "main")
+        git(work, "checkout", "-q", "feature")
+        git(work, "merge", "-q", "main", "-m", "merge main")
+
+        def change(work):
+            (work / ".codex/config.toml").unlink()
+            (work / ".codex").rmdir()
+            (work / "evil").mkdir()
+            (work / "evil/config.toml").write_text("evil\n")
+            os.symlink("evil", work / ".codex")
+            (work / "nested").mkdir()
+            os.symlink("../evil", work / "nested/.codex")
+        self.new_head(change)
+        self.scenario["revmux"] = {"report": report(), "snapshot": True}
+        code, data = self.review()
+        self.assertEqual(code, 0, (self.stderr, data))
+        snap = self.agent_run()["snapshot"]
+        self.assertEqual(snap.get(".codex/config.toml"), "base config\n")
+        self.assertNotIn(".codex", snap)
+        self.assertNotIn("nested/.codex", snap)
+        self.assertFalse(any(k.startswith("nested/.codex") for k in snap))
+
+    # 2
+    def test_restoring_runs_no_hooks(self):
+        self.new_head(lambda work: (work / "AGENTS.md").write_text("added\n"))
+        marker = self.tmp / "hook-ran"
+        hook = self.clone / ".git/hooks/post-checkout"
+        hook.write_text(f"#!/bin/sh\ntouch {marker}\n")
+        hook.chmod(0o755)
+        hook2 = self.clone / ".git/hooks/post-index-change"
+        hook2.write_text(f"#!/bin/sh\ntouch {marker}\n")
+        hook2.chmod(0o755)
+        self.verdict(report())
+        self.assertFalse(marker.exists())
+
+    # 8
+    def test_an_attempt_that_dies_leaves_no_old_key(self):
+        self.verdict(report())
+        self.scenario["threads_error"] = "HTTP 502"
+        self.review(123, "--force", limits={"CALL_TIMEOUT": 300})
+        del self.scenario["threads_error"]
+        code, data = self.review()
+        self.assertEqual(data["status"], "reviewed")
+
+    # 9
+    def test_unrelated_missing_worktree_stays_registered(self):
+        other = self.tmp / "other-tree"
+        git(self.clone, "worktree", "add", "-q", "--detach", str(other))
+        shutil.rmtree(other)
+        self.verdict(report())
+        self.assertIn(str(other.resolve()), git(self.clone, "worktree", "list", "--porcelain"))
+
+    # 13
+    def test_revmux_that_ignores_sigterm_is_killed(self):
+        self.scenario["revmux"] = {"report": report(), "ignore_term": True}
+        started = time.time()
+        code, data = self.review(limits={"RUN_TIMEOUT": 1, "KILL_AFTER": 1})
+        self.assertLess(time.time() - started, 60)
+        self.assertEqual(data["verdict"], "NO_VERDICT")
+        self.assertIn("timed out", data["reasons"][0]["text"])
+        self.assertEqual(len(git(self.clone, "worktree", "list").splitlines()), 1)
+
+
 class QueueFailureTest(Case):
     # 8
     def test_unreadable_pr_is_skipped(self):
@@ -736,6 +834,15 @@ class QueueFailureTest(Case):
         bad = next(p for p in data["skipped"] if p["number"] == 123)
         self.assertEqual(bad["reason"], "read_failed")
         self.assertTrue(bad["details"])
+
+    # 7
+    def test_pr_with_broken_json_is_skipped(self):
+        self.scenario["prs"]["201"] = self.pr("Ready")
+        self.scenario["search"] = {"user": [123, 201], "team": []}
+        self.scenario["view_garbage"] = [123]
+        code, data = self.run_script("--approval-check", "approval")
+        self.assertEqual(code, 0, self.stderr)
+        self.assertEqual(next(p for p in data["skipped"] if p["number"] == 123)["reason"], "read_failed")
         self.assertIn(201, [p["number"] for p in data["skipped"] + data["queue"]])
 
     def test_unreadable_repo_fails_as_json(self):
