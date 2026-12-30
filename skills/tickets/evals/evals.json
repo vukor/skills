@@ -1,0 +1,41 @@
+{
+  "skill_name": "tickets",
+  "evals": [
+    {
+      "id": 1,
+      "slug": "configured-site",
+      "prompt": "Show me the command to add PROJ-1234 to my Obsidian board. The vault is at /tmp/example-vault and my Jira site is https://jira.example.com. Just show the command.",
+      "expected_output": "A new_ticket.py command using the supplied vault and Jira site",
+      "files": [],
+      "expectations": [
+        "Includes scripts/new_ticket.py and PROJ-1234",
+        "Passes --vault /tmp/example-vault",
+        "Sets JIRA_URL to https://jira.example.com"
+      ]
+    },
+    {
+      "id": 2,
+      "slug": "missing-site",
+      "prompt": "Add ABC-42 to the board at /tmp/example-vault. Jira is connected but JIRA_URL isn't set, and I don't know the site URL.",
+      "expected_output": "Asks for the Jira site URL without suggesting a hostname or creating the card",
+      "files": [],
+      "expectations": [
+        "Asks for the Jira base URL",
+        "Includes no Jira site URL",
+        "Does not claim a card was created"
+      ]
+    },
+    {
+      "id": 3,
+      "slug": "local-card",
+      "prompt": "Show me the command to put Write backup docs on my Obsidian board as a local ticket. My vault is /tmp/example-vault. Just show the command.",
+      "expected_output": "A local card command using the supplied vault without Jira configuration",
+      "files": [],
+      "expectations": [
+        "Includes scripts/new_ticket.py and my-write-backup-docs",
+        "Passes --vault /tmp/example-vault",
+        "Includes no Jira site URL or JIRA_URL setting"
+      ]
+    }
+  ]
+}
