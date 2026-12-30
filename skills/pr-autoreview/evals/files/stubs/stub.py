@@ -65,6 +65,8 @@ def gh():
     repo = s["repo"]
     if ARGS[:2] == ["repo", "view"]:
         log()
+        if s.get("repo_view_error"):
+            fail(s["repo_view_error"])
         out({"nameWithOwner": repo, "defaultBranchRef": {"name": s.get("default_branch", "main")}})
     if ARGS[:2] == ["pr", "list"]:
         log()
@@ -74,7 +76,7 @@ def gh():
     if ARGS[:2] == ["pr", "view"]:
         log()
         n = ARGS[2]
-        if n not in s["prs"]:
+        if n not in s["prs"] or int(n) in s.get("view_errors", []):
             fail(f"no pull request {n}")
         return out(pr_view(s, n))
     if ARGS[0] == "api":
@@ -117,6 +119,8 @@ def api(s, repo):
     log(method=method, body=stdin)
     path = next(a for a in ARGS[1:] if a in ("graphql", "user") or a.startswith("repos/"))
     if path == "graphql":
+        if s.get("threads_error"):
+            fail(s["threads_error"])
         return graphql(s)
     if path == "user":
         out({"login": s.get("me", "reviewer")})
@@ -125,6 +129,12 @@ def api(s, repo):
     if path.startswith(f"repos/{repo}/rules/branches/"):
         out([{"type": "required_status_checks",
               "parameters": {"required_status_checks": [{"context": c} for c in s.get("required_checks", [])]}}])
+    if path == f"repos/{repo}/branches/{parts[-1]}" and len(parts) == 5:
+        contexts = s.get("classic_checks")
+        prot = {"required_status_checks": {"contexts": contexts}} if contexts is not None else {}
+        out({"name": parts[-1], "protected": bool(prot), "protection": prot})
+    if parts[-1] == "status":
+        out([{"state": "pending", "statuses": s.get("statuses", {}).get(parts[-2], [])}])
     if parts[-1] == "check-runs":
         runs = s.get("check_runs", {}).get(parts[-2], [])
         out([{"check_runs": runs}])
@@ -163,7 +173,18 @@ def revmux():
         out({"input_dir": str(inp), "scope": str(inp / "scope.md")})
     env = {k: v for k, v in os.environ.items()
            if k.startswith(("GH_", "GITHUB_", "AWS_", "GIT_", "SSH_"))}
-    log(env=env)
+    snap = None
+    if s.get("snapshot"):
+        snap = {}
+        for f in sorted(Path(opt("--workdir")).rglob("*")):
+            rel = f.relative_to(opt("--workdir")).as_posix()
+            if rel == ".git" or rel.startswith(".git/"):
+                continue
+            if f.is_symlink():
+                snap[rel] = "-> " + os.readlink(f)
+            elif f.is_file():
+                snap[rel] = f.read_text()
+    log(env=env, snapshot=snap)
     time.sleep(s.get("sleep", 0))
     workdir = opt("--workdir")
     if s.get("touch"):

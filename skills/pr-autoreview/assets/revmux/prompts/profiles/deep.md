@@ -13,7 +13,7 @@ lenses find.
 This review is **read-only**. You may read files and run read-only commands such as `git diff`,
 `git log` and `rg`. Do not modify, delete, move, stage or commit anything, and do not write a file
 through a shell redirect. Report what you find; changing it is the caller's job, never yours.
-Do not run tests, builds or the linter - all of that was done before the review and passed.
+Do not run tests, builds or the linter.
 
 ## Where the context lives
 
@@ -62,7 +62,7 @@ Apply every lens you carry, in full, and tag each finding with the lens that rai
 Silence beats a finding the reader has to disprove. Do not report:
 
 - a defect on a line this change did not touch, unless the change is what makes it reachable
-- anything a linter, compiler or type checker catches. All of them ran before the review and passed
+- anything a linter, compiler or type checker catches
 - a lint or vet rule the code silences deliberately, with the directive visible
 - a missing test, missing doc or general-quality observation the project's own rules do not ask for
 - a nitpick a senior engineer reading this diff would not raise

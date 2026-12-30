@@ -15,7 +15,7 @@ This skill may run at night with nobody watching, so it never asks a question, n
 - [revmux](https://github.com/umputun/revmux) on `PATH`: runs the review agents.
 - [Claude Code (`claude`)](https://claude.com/claude-code) on `PATH`: the agents revmux starts.
 - Optional: [Codex CLI (`codex`)](https://github.com/openai/codex), the second model. Without it the review runs with Claude only and the report says there was no second model.
-- Optional: the `explain-diff-html` skill (`npx skills add vukor/skills --skill explain-diff-html --global`) for the HTML explanation. Without it the report says the HTML was not made.
+- Optional: the `explain-diff-html` skill (`npx skills add <owner>/<repo> --skill explain-diff-html --global`) for the HTML explanation. Without it the report says the HTML was not made.
 
 Check the three required tools first. When one is missing or `gh` is not signed in, name it, say where to get it, and stop: an empty report would look like a clean queue.
 
@@ -51,7 +51,9 @@ Without PR numbers in the request, get the queue:
 python3 <skill-dir>/scripts/pr_autoreview.py [--approval-check <name>]...
 ```
 
-It prints `{"repo", "queue": [...], "skipped": [...]}`. Each skipped PR has a `reason` code (`not_open`, `conflict`, `mergeable_unknown`, `changes_requested`, `not_waiting_for_approval`, `ci`) and `details`. Review the `queue` in its order: personal requests come first.
+It prints `{"repo", "queue": [...], "skipped": [...]}`. Each skipped PR has a `reason` code (`not_open`, `conflict`, `mergeable_unknown`, `changes_requested`, `not_waiting_for_approval`, `ci`, `read_failed`) and `details`. Review the `queue` in its order: personal requests come first. A `read_failed` PR goes under Failed in the overview, with its details as the error.
+
+If the repository or the queue itself cannot be read, the script exits 1 with `{"status": "failed", "error"}`. Write the overview anyway, with that error under Failed, and stop.
 
 When the user names PR numbers, review exactly those, whatever the filter says. The script still reports why the filter would have skipped them, as a reason.
 
@@ -110,7 +112,7 @@ After the last PR, write `<pr-reviews>/<repo>/overview.md`. It describes this ru
 - A title `# Review: <repo>`, then the date and time and the counts: reviewed, unchanged, failed, skipped.
 - `## Reviewed`: a table with PR (number linked to the PR, then title), Verdict, Main reason (the first reason's text), Comments (`inline + in_body` when the draft was created, else 0), Open (links to `pr-<N>/report.md` and the HTML). Order: `REQUEST_CHANGES`, `NO_VERDICT`, `APPROVE_WITH_COMMENTS`, `APPROVE`.
 - `## Unchanged`: PR, the previous verdict, when it was reviewed (`reviewed_at`), a link to the report.
-- `## Failed`: one bullet per PR with its error, and that it will be retried on the next run.
+- `## Failed`: one bullet per PR with its error, and that it will be retried on the next run. This includes `read_failed` PRs from the queue, and the queue's own error when it could not be read.
 - `## Skipped`: one bullet per PR with its reason and details.
 
 Leave out empty sections. When the queue is empty, still write the overview and say there was nothing to review. The example is in [`references/example-report.md`](references/example-report.md).

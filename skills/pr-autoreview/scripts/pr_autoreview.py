@@ -33,13 +33,15 @@ RANK = {"critical": 0, "major": 1, "minor": 2}
 LABEL = {"critical": "blocker", "major": "should fix", "minor": "nit"}
 ORDER_CONFIDENCE, MINOR_CONFIDENCE, LARGE = 80, 70, 4000
 RUN_TIMEOUT = 90 * 60
+CALL_TIMEOUT = 5 * 60  # any other command
+AGENT_FILES = {"AGENTS.md", "AGENTS.override.md", "CLAUDE.md"}
 FIELDS = ("number,title,body,url,author,isDraft,state,mergeable,mergeStateStatus,reviewDecision,"
           "headRefOid,baseRefName")
 THREADS = """query($owner: String!, $name: String!, $number: Int!, $after: String) {
   repository(owner: $owner, name: $name) { pullRequest(number: $number) {
     reviewThreads(first: 100, after: $after) {
       pageInfo { hasNextPage endCursor }
-      nodes { isResolved isOutdated resolvedBy { login } path line
+      nodes { isResolved isOutdated resolvedBy { login } path line originalLine
         comments(first: 100) { nodes { author { __typename login } body url } } } } } } }"""
 
 
@@ -52,7 +54,10 @@ def say(text):
 
 
 def run(*args, cwd=None, check=True, env=None):
-    p = subprocess.run(args, cwd=cwd, capture_output=True, text=True, env=env)
+    try:
+        p = subprocess.run(args, cwd=cwd, capture_output=True, text=True, env=env, timeout=CALL_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        raise Failed(f"{' '.join(args[:3])}: no answer after {CALL_TIMEOUT // 60} minutes")
     if check and p.returncode:
         raise Failed(f"{' '.join(args[:3])}: {(p.stderr or p.stdout).strip()[:400]}")
     return p.stdout
@@ -95,14 +100,21 @@ class Repo:
         rules = gh("api", f"repos/{self.slug}/rules/branches/{self.default}")
         names = {c["context"] for r in rules if r["type"] == "required_status_checks"
                  for c in r["parameters"]["required_status_checks"]}
+        classic = gh("api", f"repos/{self.slug}/branches/{self.default}").get("protection") or {}
+        names |= set((classic.get("required_status_checks") or {}).get("contexts") or [])
         return names - set(ignored)
 
     def failing_checks(self, sha, required):
-        pages = gh("api", "--paginate", "--slurp", f"repos/{self.slug}/commits/{sha}/check-runs?per_page=100")
+        # filter=all: by default GitHub drops the earlier result a cancelled rerun must not replace.
+        pages = gh("api", "--paginate", "--slurp",
+                   f"repos/{self.slug}/commits/{sha}/check-runs?filter=all&per_page=100")
         latest = {}
         for c in sorted((c for p in pages for c in p["check_runs"]), key=lambda c: c["id"]):
             if c["conclusion"] != "cancelled" or c["name"] not in latest:
                 latest[c["name"]] = c["conclusion"] or c["status"]
+        pages = gh("api", "--paginate", "--slurp", f"repos/{self.slug}/commits/{sha}/status?per_page=100")
+        for st in (st for p in pages for st in p["statuses"]):  # the latest status of each context
+            latest.setdefault(st["context"], st["state"])
         return [f"{n}={latest.get(n, 'missing')}" for n in sorted(required) if latest.get(n) not in GREEN]
 
     def skip_reason(self, pr, required):
@@ -139,8 +151,11 @@ def queue(repo, approval_checks):
     numbers = list(requested)
 
     def one(n):
-        pr = repo.view(n)
-        return pr, repo.skip_reason(pr, required)
+        try:
+            pr = repo.view(n)
+            return pr, repo.skip_reason(pr, required)
+        except Failed as e:
+            return {"number": n, "title": None, "url": None, "author": {"login": None}}, ("read_failed", [str(e)])
 
     result = {"repo": repo.slug, "queue": [], "skipped": []}
     with ThreadPoolExecutor(5) as pool:
@@ -161,7 +176,11 @@ def codex_mode(no_codex):
     """sandbox, no_sandbox or off. Codex reports zero findings when its sandbox cannot start."""
     if no_codex or not shutil.which("codex"):
         return "off"
-    p = subprocess.run(["codex", "sandbox", "--", "git", "--version"], capture_output=True, text=True)
+    try:
+        p = subprocess.run(["codex", "sandbox", "--", "git", "--version"], capture_output=True, text=True,
+                           timeout=60)
+    except subprocess.TimeoutExpired:
+        return "no_sandbox"
     return "sandbox" if p.returncode == 0 and "git version" in p.stdout else "no_sandbox"
 
 
@@ -170,15 +189,16 @@ def config_hash():
     return hashlib.sha256(b"".join(f.read_bytes() for f in files)).hexdigest()[:12]
 
 
-def agent_env(state):
+def agent_env(state, remotes):
     """No GitHub, AWS or SSH access for the agents. It stops accidents; it is not isolation."""
     empty = state / "empty-gh"
     empty.mkdir(parents=True, exist_ok=True)
     drop = re.compile(r"^(GH_|GITHUB_|AWS_|SSH_AUTH_SOCK$|GIT_ASKPASS$)")
     env = {k: v for k, v in os.environ.items() if not drop.match(k)}
     env.update(GH_CONFIG_DIR=str(empty), GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1",
-               GIT_TERMINAL_PROMPT="0", GIT_LFS_SKIP_SMUDGE="1", GIT_CONFIG_COUNT="1",
-               GIT_CONFIG_KEY_0="remote.origin.pushurl", GIT_CONFIG_VALUE_0="disabled")
+               GIT_TERMINAL_PROMPT="0", GIT_LFS_SKIP_SMUDGE="1", GIT_CONFIG_COUNT=str(len(remotes)))
+    for i, name in enumerate(remotes):
+        env[f"GIT_CONFIG_KEY_{i}"], env[f"GIT_CONFIG_VALUE_{i}"] = f"remote.{name}.pushurl", "disabled"
     return env
 
 
@@ -194,7 +214,7 @@ def changed_lines(base, head):
 def commentable(base, head):
     """Lines GitHub accepts an inline comment on: the new side of each diff hunk."""
     lines, path = {}, None
-    for line in git("diff", "--no-renames", "-U3", f"{base}..{head}").splitlines():
+    for line in git("-c", "core.quotePath=false", "diff", "-M", "-U3", f"{base}..{head}").splitlines():
         if line.startswith("+++ "):
             path = line[6:].rstrip("\t") if line.startswith("+++ b/") else None
         elif m := re.match(r"@@ -\S+ \+(\d+)(?:,(\d+))? @@", line):
@@ -204,7 +224,7 @@ def commentable(base, head):
     return lines
 
 
-def write_input(repo, pr, base, head, files, lines, tasks, fresh):
+def write_input(repo, pr, base, base_tip, head, files, lines, tasks, fresh):
     # revmux shows a round the findings of earlier rounds; --force starts a clean task.
     task = f"pr-{pr['number']}" + (f"-{datetime.now():%Y%m%d%H%M%S}" if fresh else "")
     task_dir = tasks / task
@@ -220,7 +240,7 @@ def write_input(repo, pr, base, head, files, lines, tasks, fresh):
         "The working directory is a checkout of the PR head.\n")
     (inp / "goal.md").write_text(f"# {pr['title']}\n\n{pr['body']}\n")
     # From the base branch, so the PR cannot change the rules it is judged by.
-    rules = git("show", f"{base}:REVIEW.md", check=False)
+    rules = git("show", f"{base_tip}:REVIEW.md", check=False)
     (inp / "profile.md").write_text(rules or "none provided\n")
     num = pr["number"]
     for file, path in (("inline-comments", f"pulls/{num}/comments"), ("reviews", f"pulls/{num}/reviews"),
@@ -232,7 +252,7 @@ def write_input(repo, pr, base, head, files, lines, tasks, fresh):
     return task, name
 
 
-def run_revmux(repo, task, name, profile, worktree, log, codex):
+def run_revmux(repo, task, name, profile, worktree, log, codex, remotes):
     cmd = ["revmux", "--config-dir", str(ASSETS), "--tasks-dir", str(repo.state / "tasks"), "--task", task,
            "--run", name, "--profile", profile, "--workdir", str(worktree), "--no-tui"]
     if profile.startswith("standard"):
@@ -240,13 +260,17 @@ def run_revmux(repo, task, name, profile, worktree, log, codex):
     if codex == "no_sandbox":
         cmd += ["--codex-sandbox", "danger-full-access"]
     with open(log, "w") as err:
-        p = subprocess.Popen(cmd, cwd=repo.state, env=agent_env(repo.state), stdout=subprocess.PIPE,
+        p = subprocess.Popen(cmd, cwd=repo.state, env=agent_env(repo.state, remotes), stdout=subprocess.PIPE,
                              stderr=err, text=True, start_new_session=True)
         try:
             out, _ = p.communicate(timeout=RUN_TIMEOUT)
         except BaseException as e:
             os.killpg(p.pid, signal.SIGTERM)
-            p.wait()
+            try:
+                p.wait(timeout=30)
+            except subprocess.TimeoutExpired:
+                os.killpg(p.pid, signal.SIGKILL)
+                p.wait()
             if isinstance(e, subprocess.TimeoutExpired):
                 return None, f"revmux timed out after {RUN_TIMEOUT // 60} minutes"
             raise
@@ -347,7 +371,7 @@ def threads(repo, number):
             # A deleted author has no __typename and counts as a human.
             if comments and all((c["author"] or {}).get("__typename") == "Bot" for c in comments):
                 first = comments[0]
-                found.append({"url": first["url"], "file": t["path"], "line": t["line"],
+                found.append({"url": first["url"], "file": t["path"], "line": t["line"] or t.get("originalLine"),
                               "resolved": t["isResolved"], "resolved_by": (t["resolvedBy"] or {}).get("login"),
                               "outdated": t["isOutdated"],
                               "text": (first["body"] or "").strip().splitlines()[0][:200] if first["body"] else ""})
@@ -370,11 +394,30 @@ def pending_review(repo, number, review, path, head_moved, report):
     pages = gh("api", "--paginate", "--slurp", f"repos/{repo.slug}/pulls/{number}/reviews")
     if any(r["state"] == "PENDING" and (r.get("user") or {}).get("login") == me for p in pages for r in p):
         return {**status, "status": "already_exists"}
-    p = subprocess.run(["gh", "api", "--method", "POST", f"repos/{repo.slug}/pulls/{number}/reviews",
-                        "--input", str(path)], capture_output=True, text=True)
+    try:
+        p = subprocess.run(["gh", "api", "--method", "POST", f"repos/{repo.slug}/pulls/{number}/reviews",
+                            "--input", str(path)], capture_output=True, text=True, timeout=CALL_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        return {**status, "status": "failed", "error": f"no answer after {CALL_TIMEOUT // 60} minutes"}
     if p.returncode:
         return {**status, "status": "failed", "error": (p.stderr or p.stdout).strip()[:1000]}
     return {**status, "status": "created", "url": json.loads(p.stdout).get("html_url")}
+
+
+def restore_agent_files(tree, base, head):
+    """Put the instruction files a model loads by itself back to their base version.
+
+    git refuses to write through a symlinked directory, so a PR cannot use one to escape the tree.
+    """
+    names = git("-c", "core.quotePath=false", "diff", "--name-only", "-z", "--no-renames", base, head)
+    for path in filter(None, names.split("\0")):
+        parts = path.split("/")
+        if parts[-1] not in AGENT_FILES and ".codex" not in parts[:-1]:
+            continue
+        if subprocess.run(["git", "cat-file", "-e", f"{base}:{path}"], capture_output=True).returncode == 0:
+            git("-C", str(tree), "checkout", base, "--", path)
+        else:
+            git("-C", str(tree), "rm", "-q", "--ignore-unmatch", "--", path)
 
 
 def review(repo, number, a):
@@ -409,22 +452,32 @@ def review(repo, number, a):
     if codex == "no_sandbox":
         warnings.append("codex_no_sandbox")
         say("Warning codex_no_sandbox: the codex sandbox does not start, so codex runs with your permissions")
-    task, name = write_input(repo, pr, base, head, files, lines, repo.state / "tasks", a.force)
+    for old in (state_dir / "findings.json", out / "review.json"):  # never point at an earlier run
+        old.unlink(missing_ok=True)
+    task, name = write_input(repo, pr, base, f"{ref}-base", head, files, lines, repo.state / "tasks", a.force)
+    remotes = git("remote").split()
     tree = repo.state / "worktrees" / f"pr-{number}"
     git("worktree", "remove", "--force", str(tree), check=False)
-    git("-c", "core.hooksPath=/dev/null", "worktree", "add", "-q", "--detach", str(tree), head)
     try:
-        report, error = run_revmux(repo, task, name, profile, tree, state_dir / "revmux.log", codex)
-        if git("-C", str(tree), "status", "--porcelain", check=False).strip():
+        run("git", "-c", "core.hooksPath=/dev/null", "worktree", "add", "-q", "--detach", str(tree), head,
+            env={**os.environ, "GIT_LFS_SKIP_SMUDGE": "1"})
+        restore_agent_files(tree, base, head)
+        before = git("-C", str(tree), "status", "--porcelain", check=False)
+        report, error = run_revmux(repo, task, name, profile, tree, state_dir / "revmux.log", codex, remotes)
+        if git("-C", str(tree), "status", "--porcelain", check=False) != before:
             warnings.append("worktree_modified")
     finally:
         git("worktree", "remove", "--force", str(tree), check=False)
+        git("worktree", "prune", check=False)
     if report:
         (state_dir / "findings.json").write_text(json.dumps(report, indent=2, ensure_ascii=False))
+    # Everything slow is read before the head, so a push meanwhile is noticed; the draft comes last.
+    disputed = threads(repo, number)
+    required = repo.required_checks(a.approval_check)
     now = repo.view(number)
     head_moved = now["headRefOid"] != head
     # A PR named explicitly skips the filter, so its readiness is checked here.
-    blocked = repo.skip_reason(now, repo.required_checks(a.approval_check))
+    blocked = repo.skip_reason(now, required)
     verdict, reasons = decide(report, error, head_moved, lines, branch, repo.default, blocked)
     built = None
     if report:
@@ -438,10 +491,11 @@ def review(repo, number, a):
         "agents": {"expected": src.get("expected", 0), "reported": src.get("reported", 0),
                    "missing": src.get("degraded", [])},
         "verdict": verdict, "reasons": reasons, "warnings": warnings,
-        "disputed_threads": threads(repo, number), "pending_review": pending, "paths": paths,
+        "disputed_threads": disputed, "pending_review": pending, "paths": paths,
     }
-    # NO_VERDICT stores no key, so the next run reviews the PR again.
-    last.write_text(json.dumps({"key": None if verdict == "NO_VERDICT" else key, "verdict": verdict,
+    # NO_VERDICT and a failed draft store no key, so the next run reviews the PR again.
+    retry = verdict == "NO_VERDICT" or pending["status"] == "failed"
+    last.write_text(json.dumps({"key": None if retry else key, "verdict": verdict,
                                 "reasons": reasons, "reviewed_at": f"{datetime.now():%Y-%m-%d %H:%M}",
                                 "paths": paths}, ensure_ascii=False))
     say(f"PR {number}: {verdict}, pending review {pending['status']}")
@@ -466,10 +520,14 @@ def main():
     if missing:
         say(f"Missing tool: {', '.join(missing)}")
         return 2
-    repo = Repo()
-    if a.number is None:
-        print(json.dumps(queue(repo, a.approval_check), indent=2, ensure_ascii=False))
-        return 0
+    try:
+        repo = Repo()
+        if a.number is None:
+            print(json.dumps(queue(repo, a.approval_check), indent=2, ensure_ascii=False))
+            return 0
+    except (Failed, json.JSONDecodeError) as e:  # the repository or the queue cannot be read
+        print(json.dumps({"status": "failed", "number": a.number, "error": str(e)}, ensure_ascii=False))
+        return 1
     repo.state.mkdir(parents=True, exist_ok=True)
     lock = open(repo.state / "lock", "w")
     try:
