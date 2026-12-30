@@ -23,7 +23,7 @@ For the shape of a finished page, see [`references/example-outline.md`](referenc
 
 ## When another skill calls this one
 
-A reviewing skill (for example `pr-digest`) may run this skill in a background subagent and pass some of these:
+A reviewing skill (for example `pr-digest` or `pr-autoreview`) may run this skill in a background subagent and pass some of these:
 
 - **Diff range.** Explain exactly that range. When the change sits on top of another unmerged change (a stacked PR), the Background section says what it builds on instead of explaining the lower change again.
 - **Reading map.** A list of files tagged read closely / skim / skip. Order the Code section by it: files to read closely first, mechanical files last or not at all.
