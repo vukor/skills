@@ -1,6 +1,6 @@
 ---
 name: pr-digest
-description: Use when the user reviews a pull request someone else opened, often agent-authored, and wants to understand it, give feedback on it, or approve it. Make sure to use it for requests like "help me review this PR", "should I approve PR #123", "walk me through this pull request" or "digest this PR", and whenever the user pastes a PR URL and asks what to do with it, even if they never say "review".
+description: Use when the user wants to walk through a pull request someone else opened, often agent-authored, step by step together with the agent: understand it, discuss it, give feedback or approve it. Make sure to use it for requests like "help me review this PR", "should I approve PR #123", "walk me through this pull request" or "digest this PR". For an unattended review that drafts a pending GitHub review, use `pr-autoreview` instead.
 ---
 
 # PR digest
