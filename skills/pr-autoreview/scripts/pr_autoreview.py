@@ -26,6 +26,7 @@ from pathlib import Path
 
 ASSETS = Path(__file__).resolve().parent.parent / "assets" / "revmux"
 SEARCHES = (("user", "user-review-requested:@me"), ("team", "review-requested:@me"))
+APPROVAL_CHECKS = ("Claude Approvals", "prd-approval")  # stay red until someone approves
 GREEN = {"success", "neutral", "skipped"}
 SERIOUS = ("critical", "major")
 VERIFIED = ("confirmed", "refined")
@@ -524,8 +525,9 @@ def main():
     ap.add_argument("--out", help="the pr-reviews directory; required to review a PR")
     ap.add_argument("--profile", choices=["standard", "deep"], default="standard")
     ap.add_argument("--no-codex", action="store_true", help="claude takes every role")
-    ap.add_argument("--approval-check", action="append", default=[],
-                    help="a required check that waits for an approval; repeatable")
+    ap.add_argument("--approval-check", action="append", default=list(APPROVAL_CHECKS),
+                    help="one more required check that waits for an approval; repeatable "
+                         f"(always counted: {', '.join(APPROVAL_CHECKS)})")
     ap.add_argument("--signature", default="", help="the agent signature for every comment")
     ap.add_argument("--force", action="store_true", help="review regardless of earlier runs")
     a = ap.parse_args()

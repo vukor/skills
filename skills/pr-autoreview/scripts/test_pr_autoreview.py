@@ -191,6 +191,21 @@ class QueueTest(Case):
         code, data = self.run_script()
         self.assertEqual(data["skipped"][0]["details"], ["approval=missing"])
 
+    def test_known_approval_checks_need_no_flag(self):
+        self.scenario["required_checks"] = ["build", "approval", "Claude Approvals", "prd-approval"]
+        self.scenario["prs"] = {"201": self.pr("Ready", head="good"), "202": self.pr("Red CI", head="bad")}
+        self.scenario["search"] = {"user": [], "team": [201, 202]}
+        waiting = [{"id": 2, "name": "approval", "status": "completed", "conclusion": "failure"},
+                   {"id": 3, "name": "Claude Approvals", "status": "completed", "conclusion": "action_required"},
+                   {"id": 4, "name": "prd-approval", "status": "completed", "conclusion": "failure"}]
+        build = {"id": 1, "name": "build", "status": "completed"}
+        self.scenario["check_runs"] = {"good": [{**build, "conclusion": "success"}, *waiting],
+                                       "bad": [{**build, "conclusion": "failure"}, *waiting]}
+        code, data = self.run_script("--approval-check", "approval")
+        self.assertEqual(code, 0, self.stderr)
+        self.assertEqual([p["number"] for p in data["queue"]], [201])
+        self.assertEqual(data["skipped"][0]["details"], ["build=failure"], "a named check adds to the known ones")
+
     def test_mergeable_computed_on_a_later_attempt(self):
         self.scenario["prs"] = {"201": self.pr("Slow", unknown_views=2)}
         self.scenario["search"] = {"user": [201], "team": []}

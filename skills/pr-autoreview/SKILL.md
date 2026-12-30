@@ -33,7 +33,7 @@ Read the user's instructions (`CLAUDE.md`, `AGENTS.md`) and the request for:
 
 - **Where `pr-reviews` lives**, usually in their wiki. Required. When neither says, stop and tell the user to name it; do not ask and wait, and do not guess a path.
 - **The agent signature** for comments, passed as `--signature`. Without one, comments go unsigned.
-- **Approval checks**: required CI checks that stay red until someone approves, passed as `--approval-check <name>`, once per check. Without them such a PR is skipped for red CI.
+- **Approval checks**: required CI checks that stay red until someone approves, passed as `--approval-check <name>`, once per check. The script already knows `Claude Approvals` and `prd-approval`; pass only others the user names. An unknown one makes the script skip the PR for red CI.
 - **The language** of `report.md`, `overview.md` and the HTML: a language named for this skill, otherwise the language the user writes in. Comments in the pending review stay in the repository's language; the script writes them.
 - **The profile**: `--profile deep` only when the user asks for a deeper review; `--no-codex` only when they ask to leave codex out.
 
