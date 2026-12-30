@@ -23,6 +23,8 @@ npx skills add vukor/skills --skill opencode-session-manager --global
 npx skills add vukor/skills --skill improve-skills --global
 npx skills add vukor/skills --skill inbox-triage --global
 npx skills add vukor/skills --skill search-sessions --global
+npx skills add vukor/skills --skill tickets --global
+npx skills add vukor/skills --skill esp-lessons-extract --global
 
 # Preview what is available without installing
 npx skills add vukor/skills --list
@@ -147,6 +149,22 @@ Keyword search (`--text`) finds the exchanges where each word of the query occur
 **Requirements:** Claude Code; Node.js with `npm`; `curl`. `rg` is optional (searching raw transcripts; `grep` works too).
 
 Built on [episodic-memory](https://github.com/obra/episodic-memory) by Jesse Vincent (MIT).
+
+### tickets
+
+Adds, updates, moves, lists, and closes tickets and subtasks on an Obsidian kanban board. It also drafts Jira issues. Each board card is a Markdown file named after a verified Jira issue key or, for local tickets, `my-<slug>`.
+
+Trigger phrases include "put PROJ-1234 on the board", "add a subtask", and "show me what's in progress".
+
+**Requirements:** Python 3 and an Obsidian vault with a `Claude/board/` folder. Provide the vault path in your request or set `TICKETS_VAULT`. For Jira-backed cards, authenticate [jira-cli](https://github.com/ankitpokhrel/jira-cli) and set `JIRA_URL` to your Jira site's base URL.
+
+### esp-lessons-extract
+
+Turns one English lesson from a Miro or similar whiteboard PDF into a Markdown cheat sheet (`lesson-N.md`). It appends vocabulary and translations to `dictionary.md` and IPA transcriptions and pronunciation drills to `transcriptions.md`.
+
+Trigger phrases include "make a cheat sheet for lesson 2" and "add the phrases from this lesson to my dictionary".
+
+**Requirements:** A board PDF and either `uv` or a Python environment with Pillow and PyMuPDF. Tesseract is optional for OCR.
 
 ## Repository layout
 
