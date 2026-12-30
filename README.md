@@ -15,6 +15,7 @@ npx skills add vukor/skills --skill pr-review-request --global
 npx skills add vukor/skills --skill tech-design-doc --global
 npx skills add vukor/skills --skill doc-digest --global
 npx skills add vukor/skills --skill pr-digest --global
+npx skills add vukor/skills --skill pr-autoreview --global
 npx skills add vukor/skills --skill explain-diff-html --global
 npx skills add vukor/skills --skill opencode-permissions --global
 npx skills add vukor/skills --skill opencode-session-finder --global
@@ -62,6 +63,14 @@ Helps a reviewer get through a pull request someone else opened, often agent-aut
 Trigger phrases: "help me review this PR", "digest this pull request", "should I approve this PR", "walk me through PR #123"
 
 **Requirements:** [GitHub CLI (`gh`)](https://cli.github.com/) installed and authenticated (`gh auth status`); the `explain-diff-html` skill from this repo; [Plannotator](https://github.com/backnotprop/plannotator) for reading the diff.
+
+### pr-autoreview
+
+Runs unattended reviews for specific GitHub pull requests or the PRs waiting for your approval. Writes a report for each reviewed PR with a recommended verdict and an overview of the run. When there are comments to post, it saves them in a pending GitHub review for you to edit and submit.
+
+Trigger phrases include "review the PRs waiting for me", "auto-review my review queue", and "run the autoreview on PR 123".
+
+Requires an authenticated `gh` CLI, Claude Code, and revmux, the multi-agent review tool developed by Umputun. Configure a directory for the review reports in your agent instructions or specify it in your request. Codex CLI can serve as a second reviewer, and the `explain-diff-html` skill can generate an HTML walkthrough. [GitHub CLI](https://cli.github.com/) · [Claude Code](https://claude.com/claude-code) · [revmux](https://github.com/umputun/revmux) · [Skill instructions](skills/pr-autoreview/SKILL.md)
 
 ### explain-diff-html
 
