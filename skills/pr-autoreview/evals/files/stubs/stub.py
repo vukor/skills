@@ -69,7 +69,7 @@ def gh():
         log()
         if s.get("repo_view_error"):
             fail(s["repo_view_error"])
-        out({"nameWithOwner": repo, "defaultBranchRef": {"name": s.get("default_branch", "main")}})
+        out({"nameWithOwner": repo, "url": f"https://github.com/{repo}", "defaultBranchRef": {"name": s.get("default_branch", "main")}})
     if ARGS[:2] == ["pr", "list"]:
         log()
         search = opt("--search")

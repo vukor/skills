@@ -55,13 +55,23 @@ def say(text):
     print(text, file=sys.stderr, flush=True)
 
 
+def label(args):
+    """A short name for a command: 'git fetch' past any -c/-C options, else the first words."""
+    if args[0] != "git":
+        return " ".join(args[:3])
+    rest = list(args[1:])
+    while rest and rest[0] in ("-c", "-C"):
+        rest = rest[2:]
+    return f"git {rest[0]}" if rest else "git"
+
+
 def run(*args, cwd=None, check=True, env=None):
     try:
         p = subprocess.run(args, cwd=cwd, capture_output=True, text=True, env=env, timeout=CALL_TIMEOUT)
     except subprocess.TimeoutExpired:
-        raise Failed(f"{' '.join(args[:3])}: no answer after {CALL_TIMEOUT // 60} minutes")
+        raise Failed(f"{label(args)}: no answer after {CALL_TIMEOUT // 60} minutes")
     if check and p.returncode:
-        raise Failed(f"{' '.join(args[:3])}: {(p.stderr or p.stdout).strip()[:400]}")
+        raise Failed(f"{label(args)}: {(p.stderr or p.stdout).strip()[:400]}")
     return p.stdout
 
 
@@ -82,8 +92,9 @@ def git(*args, check=True):
 
 class Repo:
     def __init__(self):
-        info = gh("repo", "view", "--json", "nameWithOwner,defaultBranchRef")
+        info = gh("repo", "view", "--json", "nameWithOwner,defaultBranchRef,url")
         self.slug = info["nameWithOwner"]
+        self.url = info["url"]
         self.owner, self.name = self.slug.split("/")
         self.default = info["defaultBranchRef"]["name"]
         base = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state")
@@ -430,7 +441,9 @@ def review(repo, number, a):
     pr = repo.view(number)
     head, branch = pr["headRefOid"], pr["baseRefName"]
     ref = f"refs/pr-autoreview/{number}"
-    git("fetch", "-q", "origin", f"+refs/pull/{number}/head:{ref}", f"+refs/heads/{branch}:{ref}-base")
+    # HTTPS with gh's credentials only: the user's remote may use an SSH key this process cannot read.
+    git("-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential",
+        "fetch", "-q", repo.url, f"+refs/pull/{number}/head:{ref}", f"+refs/heads/{branch}:{ref}-base")
     if git("rev-parse", ref).strip() != head:
         raise Failed("The head changed during the fetch")
     base = git("merge-base", f"{ref}-base", ref).strip()

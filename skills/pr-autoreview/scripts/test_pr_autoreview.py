@@ -97,7 +97,10 @@ class Case(unittest.TestCase):
         env = {"PATH": f"{self.bin}:/usr/bin:/bin", "HOME": str(self.tmp / "home"),
                "XDG_STATE_HOME": str(self.tmp / "state"), "PRA_STUB_SCENARIO": str(self.scenario_path),
                "PRA_STUB_LOG": str(self.log), "GH_TOKEN": "secret-gh", "GITHUB_TOKEN": "secret",
-               "AWS_PROFILE": "prod", "SSH_AUTH_SOCK": "/tmp/agent.sock", "GIT_ASKPASS": "/bin/true"}
+               "AWS_PROFILE": "prod", "SSH_AUTH_SOCK": "/tmp/agent.sock", "GIT_ASKPASS": "/bin/true",
+               # gh repo view gives the HTTPS URL; here it leads to the local bare repository.
+               "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": f"url.{self.tmp / 'origin.git'}.insteadOf",
+               "GIT_CONFIG_VALUE_0": f"https://github.com/{REPO}"}
         env.update(extra)
         return env
 
@@ -821,6 +824,19 @@ class FixesTest(Reviewed):
         self.assertEqual(data["verdict"], "NO_VERDICT")
         self.assertIn("timed out", data["reasons"][0]["text"])
         self.assertEqual(len(git(self.clone, "worktree", "list").splitlines()), 1)
+
+
+    def test_fetch_uses_the_https_url_not_origin(self):
+        git(self.clone, "remote", "set-url", "origin", str(self.tmp / "unreachable.git"))
+        data = self.verdict(report())
+        self.assertEqual(data["status"], "reviewed")
+
+    def test_failed_git_command_is_named(self):
+        self.scenario["prs"]["130"] = self.pr("Not pushed")
+        code, data = self.review(130)
+        self.assertEqual(data["status"], "failed")
+        self.assertTrue(data["error"].startswith("git fetch:"), data["error"])
+        self.assertNotIn("credential", data["error"])
 
 
 class QueueFailureTest(Case):
